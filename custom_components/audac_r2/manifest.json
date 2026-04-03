@@ -1,0 +1,11 @@
+{
+  "domain": "audac_r2",
+  "name": "Audac R2",
+  "codeowners": ["@dnhrdt"],
+  "config_flow": true,
+  "documentation": "https://github.com/dnhrdt/audac-r2-integration",
+  "issue_tracker": "https://github.com/dnhrdt/audac-r2-integration/issues",
+  "requirements": [],
+  "version": "0.1.0",
+  "iot_class": "local_push"
+}

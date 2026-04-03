@@ -1,0 +1,46 @@
+start_paging:
+  name: Start Paging
+  description: Start manual paging to selected zones
+  fields:
+    zones:
+      name: Zones
+      description: List of zone numbers to page to (1-8)
+      required: true
+      example: "[1, 2, 3]"
+      selector:
+        object:
+    priority:
+      name: Priority
+      description: Paging priority (1 = highest, 999 = lowest)
+      required: false
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 999
+          mode: box
+    pi_port:
+      name: PI Port
+      description: Priority input port (1-8)
+      required: false
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 8
+          mode: box
+    global_flag:
+      name: Global
+      description: Global paging (fiber cascading)
+      required: false
+      default: false
+      selector:
+        boolean:
+
+stop_paging:
+  name: Stop Paging
+  description: Stop current paging session
+
+save_settings:
+  name: Save Settings
+  description: Save current settings to device memory (persists across power cycles)

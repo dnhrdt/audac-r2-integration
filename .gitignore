@@ -1,0 +1,76 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual Environment
+venv/
+ENV/
+env/
+.venv
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.hypothesis/
+
+# Home Assistant
+*.db
+*.db-shm
+*.db-wal
+home-assistant.log
+OZW_Log.txt
+
+# Session Management
+.session-handoff.md
+
+# Private / Internal
+memory-bank/
+.claude/
+CLAUDE.md
+PROJECT-TODO.md
+audac-documentation/
+audac-software/
+research/
+tools/
+.fleet-deck-*
+.git-obsidian-sync.json
+
+# Temporary files
+*.tmp
+*.bak
+*.log
+
+# OS specific
+Thumbs.db
+desktop.ini
