@@ -76,5 +76,8 @@ UPDATE_MUTE = "M"
 UPDATE_VU = "VU"
 
 # Connection
-RECONNECT_DELAY = 5  # seconds
-MAX_RECONNECT_ATTEMPTS = 5
+RECONNECT_DELAY = 5  # seconds, first retry after a connection loss
+MAX_RECONNECT_DELAY = 300  # seconds, cap for the exponential backoff
+MAX_RECONNECT_ATTEMPTS = 5  # failed attempts logged as warnings, later ones at debug
+IDLE_TIMEOUT = 30  # seconds without data before the client probes the device
+PROBE_TIMEOUT = 10  # seconds to wait for any answer to the probe

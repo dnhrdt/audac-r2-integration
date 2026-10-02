@@ -64,13 +64,42 @@ class AudacR2Zone(MediaPlayerEntity):
         self._attr_source = None
         self._attr_source_list = [INPUT_NAMES.get(i, f"Input {i}") for i in INPUT_NAMES]
 
+        self._attr_available = True
+        self._removed = False
+
         # Register callbacks with client
         client.register_callback("volume_changed", self._handle_volume_update)
         client.register_callback("routing_changed", self._handle_routing_update)
         client.register_callback("mute_changed", self._handle_mute_update)
+        client.register_callback("connected", self._handle_connected)
+        client.register_callback("disconnected", self._handle_disconnected)
 
     async def async_added_to_hass(self) -> None:
         """Query initial state when entity is added to HA."""
+        await self._async_query_state()
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Stop reacting to client callbacks once the entity is removed."""
+        self._removed = True
+
+    def _handle_connected(self) -> None:
+        """Mark available again and refresh state after a reconnect."""
+        if self._removed or self.hass is None:
+            return
+        self._attr_available = True
+        self.async_write_ha_state()
+        # Settings may have changed while the device was unreachable.
+        self.hass.async_create_task(self._async_query_state())
+
+    def _handle_disconnected(self) -> None:
+        """Mark unavailable while the device is unreachable."""
+        if self._removed or self.hass is None:
+            return
+        self._attr_available = False
+        self.async_write_ha_state()
+
+    async def _async_query_state(self) -> None:
+        """Ask the device for this zone's volume, routing, and mute state."""
         try:
             # Query initial volume
             await self._client.get_volume(self._zone)

@@ -6,6 +6,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import ConfigEntryNotReady
 import homeassistant.helpers.config_validation as cv
 
 from .audac_client import AudacR2Client
@@ -66,12 +67,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         save_interval=save_interval,
     )
 
-    # Connect to device
+    # Connect to device; if it is unreachable (e.g. powered off at startup),
+    # let Home Assistant retry setup in the background instead of failing
+    # permanently.
     try:
         await client.connect()
     except ConnectionError as e:
-        _LOGGER.error("Failed to connect to Audac R2: %s", e)
-        return False
+        raise ConfigEntryNotReady(
+            f"Audac R2 at {host}:{port} is not reachable: {e}"
+        ) from e
 
     # Store client for platforms
     hass.data[DOMAIN][entry.entry_id] = client

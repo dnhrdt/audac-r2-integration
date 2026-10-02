@@ -26,7 +26,10 @@ from .const import (
     COMMAND_END,
     COMMAND_START,
     DEFAULT_SOURCE_ADDRESS,
+    IDLE_TIMEOUT,
     MAX_RECONNECT_ATTEMPTS,
+    MAX_RECONNECT_DELAY,
+    PROBE_TIMEOUT,
     RECONNECT_DELAY,
     UPDATE_MUTE,
     UPDATE_ROUTING,
@@ -126,7 +129,9 @@ class AudacR2Client:
             self._trigger_callbacks("connected")
 
         except Exception as e:
-            _LOGGER.error("Failed to connect to %s:%s - %s", self.host, self.port, e)
+            # Debug only: the caller decides how loudly to report (setup
+            # retries would otherwise log an error on every attempt).
+            _LOGGER.debug("Failed to connect to %s:%s - %s", self.host, self.port, e)
             raise ConnectionError(f"Cannot connect to Audac R2: {e}")
 
     async def disconnect(self) -> None:
@@ -162,9 +167,28 @@ class AudacR2Client:
 
         while self._running:
             try:
-                data = await self._reader.read(1024)
+                try:
+                    data = await asyncio.wait_for(
+                        self._reader.read(1024), timeout=IDLE_TIMEOUT
+                    )
+                except asyncio.TimeoutError:
+                    # A powered-off R2 never closes the TCP connection, so
+                    # silence is the only sign. Probe it: a live device answers
+                    # GSV and resumes its VU broadcast.
+                    _LOGGER.debug("No data for %ss, probing the device", IDLE_TIMEOUT)
+                    await self._send_command(CMD_GET_VERSION)
+                    try:
+                        data = await asyncio.wait_for(
+                            self._reader.read(1024), timeout=PROBE_TIMEOUT
+                        )
+                    except asyncio.TimeoutError:
+                        _LOGGER.warning("Audac R2 stopped responding, reconnecting")
+                        self._drop_transport()
+                        await self._reconnect()
+                        break
                 if not data:
                     _LOGGER.warning("Connection closed by device")
+                    self._drop_transport()
                     await self._reconnect()
                     break
 
@@ -189,8 +213,16 @@ class AudacR2Client:
                 break
             except Exception as e:
                 _LOGGER.error("Error in listen loop: %s", e)
+                self._drop_transport()
                 await self._reconnect()
                 break
+
+    def _drop_transport(self) -> None:
+        """Close the current socket without waiting; the peer may be gone."""
+        if self._writer:
+            self._writer.close()
+        self._reader = None
+        self._writer = None
 
     def _parse_response(self, line: str) -> None:
         """Parse single response line and trigger callbacks.
@@ -267,29 +299,31 @@ class AudacR2Client:
             _LOGGER.debug("Command acknowledgment: %s -> %s", command, argument)
 
     async def _reconnect(self) -> None:
-        """Reconnect with exponential backoff (Stefan's pattern: 2s delay)."""
-        for attempt in range(MAX_RECONNECT_ATTEMPTS):
-            delay = RECONNECT_DELAY * (2**attempt)  # Exponential: 5, 10, 20, 40, 80
-            _LOGGER.warning(
-                "Connection lost, reconnecting in %ss (attempt %s/%s)",
-                delay,
-                attempt + 1,
-                MAX_RECONNECT_ATTEMPTS,
-            )
+        """Reconnect until the device is back or the client is disconnected.
+
+        The R2 may be powered off for hours (e.g. overnight), so the client
+        keeps retrying with exponential backoff (5, 10, 20, ... seconds,
+        capped at MAX_RECONNECT_DELAY) instead of giving up. Entities are
+        told immediately so they can show as unavailable.
+        """
+        self._trigger_callbacks("disconnected")
+        attempt = 0
+        while self._running:
+            delay = min(RECONNECT_DELAY * (2**attempt), MAX_RECONNECT_DELAY)
+            log = _LOGGER.warning if attempt < MAX_RECONNECT_ATTEMPTS else _LOGGER.debug
+            log("Connection lost, reconnecting in %ss (attempt %s)", delay, attempt + 1)
 
             await asyncio.sleep(delay)
+            if not self._running:
+                return
 
             try:
                 await self.connect()
                 _LOGGER.info("Reconnected successfully")
                 return
             except Exception as e:
-                _LOGGER.error("Reconnect attempt %s failed: %s", attempt + 1, e)
-
-        # Max attempts reached
-        _LOGGER.error("Max reconnect attempts reached, giving up")
-        self._running = False
-        self._trigger_callbacks("disconnected")
+                log("Reconnect attempt %s failed: %s", attempt + 1, e)
+            attempt += 1
 
     def _format_command(self, command: str, argument: str = "0") -> str:
         """Format command string according to R2 protocol.
@@ -311,12 +345,17 @@ class AudacR2Client:
             f"{COMMAND_END}"
         )
 
-    async def _send_command(self, command: str, argument: str = "0") -> None:
+    async def _send_command(
+        self, command: str, argument: str = "0", *, persist: bool = False
+    ) -> None:
         """Send command to R2 device.
 
         Args:
             command: Command code
             argument: Command argument
+            persist: True for commands that change zone settings; only these
+                schedule an auto-save. Queries, probes, paging, and SAVE
+                itself must not, or every query would end in a flash write.
         """
         if not self._writer:
             raise ConnectionError("Not connected to device")
@@ -327,8 +366,7 @@ class AudacR2Client:
         self._writer.write(cmd_string.encode("ascii"))
         await self._writer.drain()
 
-        # Mark changed for auto-save
-        if self.auto_save:
+        if persist and self.auto_save:
             self._mark_changed()
 
     def _mark_changed(self) -> None:
@@ -363,7 +401,7 @@ class AudacR2Client:
             zone: Zone number (1-8)
             volume: Volume level (0-150)
         """
-        await self._send_command(f"{CMD_SET_VOLUME}{zone}", str(volume))
+        await self._send_command(f"{CMD_SET_VOLUME}{zone}", str(volume), persist=True)
 
     async def get_volume(self, zone: int) -> None:
         """Query current volume for zone.
@@ -379,7 +417,7 @@ class AudacR2Client:
         Args:
             zone: Zone number (1-8)
         """
-        await self._send_command(f"{CMD_VOLUME_UP}{zone}")
+        await self._send_command(f"{CMD_VOLUME_UP}{zone}", persist=True)
 
     async def volume_down(self, zone: int) -> None:
         """Decrease volume by 3dB.
@@ -387,7 +425,7 @@ class AudacR2Client:
         Args:
             zone: Zone number (1-8)
         """
-        await self._send_command(f"{CMD_VOLUME_DOWN}{zone}")
+        await self._send_command(f"{CMD_VOLUME_DOWN}{zone}", persist=True)
 
     # Routing (Input Selection) Methods
 
@@ -398,7 +436,7 @@ class AudacR2Client:
             zone: Zone number (1-8)
             input_num: Input number (1-18)
         """
-        await self._send_command(f"{CMD_SET_ROUTING}{zone}", str(input_num))
+        await self._send_command(f"{CMD_SET_ROUTING}{zone}", str(input_num), persist=True)
 
     async def get_routing(self, zone: int) -> None:
         """Query current input for zone.
@@ -417,7 +455,7 @@ class AudacR2Client:
             zone: Zone number (1-8)
             muted: True to mute, False to unmute
         """
-        await self._send_command(f"{CMD_SET_MUTE}{zone}", "1" if muted else "0")
+        await self._send_command(f"{CMD_SET_MUTE}{zone}", "1" if muted else "0", persist=True)
 
     async def get_mute(self, zone: int) -> None:
         """Query current mute state for zone.
